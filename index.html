@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Survival Action Game - Wheel of Doom</title>
+    <style>
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background-color: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+        }
+        #gameCanvas { display: block; cursor: crosshair; transition: filter 0.5s; }
+        .myopia-filter { filter: blur(6px); }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10;
+        }
+        .debug-panel {
+            position: absolute; top: 10px; left: 10px; color: #00ff00;
+            background: rgba(0, 0, 0, 0.7); border: 1px solid #00ff00;
+            padding: 10px; font-family: monospace; pointer-events: auto;
+            line-height: 1.4; font-size: 14px;
+        }
+        #health-bar-container {
+            position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+            width: 400px; height: 20px; background: #333; border: 2px solid #fff;
+            border-radius: 10px; overflow: hidden; display: none;
+        }
+        #health-bar { width: 100%; height: 100%; background: #e74c3c; transition: width 0.1s; }
+        
+        .modal {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: #fff; padding: 20px 30px; border-radius: 10px; border: 5px solid #3498db;
+            text-align: center; pointer-events: auto; box-shadow: 0 0 30px rgba(0,0,0,0.8);
+            z-index: 100;
+        }
+        .modal h2 { margin-top: 0; color: #333; }
+        
+        /* 选秀与转盘样式 */
+        .power-btn { 
+            background: #3498db; color: #fff; font-size: 16px; width: 100%; 
+            padding: 12px; margin: 8px 0; border: none; border-radius: 5px; cursor: pointer; transition: 0.2s; 
+            font-weight: bold;
+        }
+        .power-btn:hover { background: #2980b9; transform: scale(1.02); }
+        
+        #wheel-container { display: none; position: relative; width: 400px; margin: 0 auto; }
+        #wheelCanvas { display: block; margin: 0 auto; }
+        #pointer {
+            position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
+            width: 0; height: 0; border-left: 15px solid transparent; border-right: 15px solid transparent;
+            border-top: 30px solid #e74c3c; z-index: 20;
+        }
+        #spin-btn {
+            background: #e74c3c; color: white; padding: 15px 30px; font-size: 20px; font-weight: bold;
+            border: none; border-radius: 10px; margin-top: 20px; cursor: pointer;
+        }
+        
+        #math-form { background: #f1c40f; border: 5px solid #c0392b; display: none; }
+        #math-form input { font-size: 24px; width: 100px; text-align: center; }
+        
+        .floating-text {
+            position: absolute; color: #fff; font-weight: bold; font-size: 20px;
+            pointer-events: none; animation: floatUp 1s ease-out forwards;
+            text-shadow: 1px 1px 2px #000;
+        }
+        @keyframes floatUp { 0% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-50px); } }
+    </style>
+</head>
+<body>
+    <div id="ui-layer">
+        <div class="debug-panel" id="debugText">Waiting for Selection...</div>
+        <div id="health-bar-container"><div id="health-bar"></div></div>
+        
+        <!-- 阶段1：超能力五选一 -->
+        <div id="start-modal" class="modal" style="width: 450px;">
+            <h2>🧬 请选择你的超能力</h2>
+            <p>贪婪的力量总是伴随着滑稽的代价。</p>
+            <button class="power-btn" onclick="GameSetup.selectPower('Stealth')">👻 隐身 (按右键隐身5秒脱战)</button>
+            <button class="power-btn" onclick="GameSetup.selectPower('Teleport')">⚡ 瞬移 (按右键飞跃10个身位)</button>
+            <button class="power-btn" onclick="GameSetup.selectPower('WeaponGen')">⚔️ 生成武器 (随机获得喵喵锤或长矛)</button>
+            <button class="power-btn" onclick="GameSetup.selectPower('Invincible')">🛡️ 无敌 (碰谁谁死，绝对防御)</button>
+            <button class="power-btn" onclick="GameSetup.selectPower('TimeStop')">⏳ 时间暂停 (空格键砸瓦鲁多)</button>
+        </div>
+
+        <!-- 阶段2：命运转盘 -->
+        <div id="wheel-modal" class="modal" style="display:none; width: 500px; border-color: #e74c3c;">
+            <h2>🎡 匹配基因缺陷...</h2>
+            <p id="wheel-desc">系统正在为你分配唯一副作用</p>
+            <div id="wheel-container">
+                <div id="pointer"></div>
+                <canvas id="wheelCanvas" width="360" height="360"></canvas>
+            </div>
+            <button id="spin-btn" onclick="GameSetup.spinWheel()">转动命运之轮</button>
+            
+            <div id="result-box" style="display:none; margin-top:20px; background:#eee; padding:15px; border-radius:8px;">
+                <h3 id="result-title" style="color:#c0392b; margin:0 0 10px 0;"></h3>
+                <button class="power-btn" style="background:#e74c3c;" onclick="GameSetup.enterHell()">接受命运，进入游戏</button>
+            </div>
+        </div>
+
+        <!-- 麦克风降级弹窗 -->
+        <div id="math-form" class="modal">
+            <h2>⚠️ 麦克风收音失败</h2>
+            <p>系统未检测到“爸爸”的声音！<br>请立刻计算，<b>计算期间怪物不会停止！</b></p>
+            <h1 id="math-question">12 + 34 = ?</h1>
+            <input type="text" id="math-answer" autocomplete="off">
+            <br>
+            <button style="background:#3498db; color:#fff; border:none; padding:10px 20px; font-size:16px;" onclick="DebuffManager.checkMath()">提交答案</button>
+        </div>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const uiLayer = document.getElementById('ui-layer');
+
+        function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+        window.addEventListener('resize', resizeCanvas); resizeCanvas();
+
+        function showFloatingText(text, x, y, color = '#fff') {
+            const el = document.createElement('div');
+            el.className = 'floating-text';
+            el.innerText = text; el.style.color = color;
+            el.style.left = `${x}px`; el.style.top = `${y}px`;
+            uiLayer.appendChild(el);
+            setTimeout(() => el.remove(), 1000);
+        }
+
+        // 拦截数学题WASD
+        document.getElementById('math-answer').addEventListener('keydown', e => {
+            const allowed = ['Backspace', 'Enter', 'ArrowLeft', 'ArrowRight', 'Delete'];
+            if (!/^[0-9]$/.test(e.key) && !allowed.includes(e.key)) e.preventDefault();
+        });
+
+        // ==========================================
+        // 核心与输入系统
+        // ==========================================
+        const Input = { keys: {}, mouseX: 0, mouseY: 0, isAttacking: false, isRightClicking: false, getMouseWorldPos: () => ({ x: Input.mouseX + Camera.x, y: Input.mouseY + Camera.y }) };
+        window.addEventListener('keydown', e => { Input.keys[e.code] = true; });
+        window.addEventListener('keyup', e => { Input.keys[e.code] = false; });
+        window.addEventListener('mousemove', e => { Input.mouseX = e.clientX; Input.mouseY = e.clientY; });
+        window.addEventListener('mousedown', e => { if (e.target === canvas) { if (e.button === 0) Input.isAttacking = true; if (e.button === 2) Input.isRightClicking = true; } });
+        window.addEventListener('mouseup', e => { if (e.button === 0) Input.isAttacking = false; if (e.button === 2) Input.isRightClicking = false; });
+        window.addEventListener('contextmenu', e => { e.preventDefault(); });
+
+        const Camera = {
+            x: 0, y: 0, width: 0, height: 0,
+            update: function(targetX, targetY) {
+                this.width = canvas.width; this.height = canvas.height;
+                this.x = Math.max(0, Math.min(GameState.worldWidth - this.width, targetX - this.width / 2));
+                this.y = Math.max(0, Math.min(GameState.worldHeight - this.height, targetY - this.height / 2));
+            }
+        };
+
+        const GameState = { 
+            isStarted: false, level: 1, worldWidth: 4000, worldHeight: 1500, gameOver: false, 
+            maxEnemies: 200, levelMaxSpawns: 100, currentSpawns: 0, globalTimeStop: 0,
+            holeConfig: { x: 3900, y: 750, radius: 60 },
+            initLevel: function(lv) {
+                this.level = lv; enemies.length = 0; this.currentSpawns = 0;
+                
+                // 过关回满血
+                if (typeof player !== 'undefined') {
+                    player.hp = player.maxHp;
+                    const hpBar = document.getElementById('health-bar');
+                    if (hpBar) hpBar.style.width = '100%';
+                }
+
+                if (lv === 1 || lv === 2) {
+                    this.worldWidth = 4000; this.worldHeight = 1500;
+                    this.levelMaxSpawns = lv === 1 ? 100 : 150;
+                    this.holeConfig = { x: this.worldWidth - 100, y: this.worldHeight / 2, radius: 60 };
+                    player.x = 200; player.y = this.worldHeight / 2;
+                } else if (lv === 3) {
+                    this.worldWidth = 1200; this.worldHeight = 1200;
+                    player.x = this.worldWidth / 2; player.y = this.worldHeight - 200;
+                    enemies.push(new Boss(this.worldWidth/2, this.worldHeight/2));
+                }
+            }
+        };
+
+        // ==========================================
+        // 转盘与配置系统 (The Wheel of Doom)
+        // ==========================================
+        const GameSetup = {
+            wheelSlices: [], currentRotation: 0, isSpinning: false, chosenDebuff: null,
+            commonPool: [
+                { id: 'poop', label: '憋不住了 (每5秒拉屎罚站)' },
+                { id: 'leaveClothes', label: '肉体脱壳 (技能原地留衣服)' },
+                { id: 'brainDegrade', label: '降智打击 (WASD完全错排乱序)' },
+                { id: 'micDaddy', label: '语音羞辱 (每5秒须大喊爸爸)' },
+                { id: 'naked', label: '没穿衣服 (全身打码)' },
+                { id: 'noPants', label: '没穿裤子 (下体打码)' },
+                { id: 'myopia', label: '高度近视 (全屏模糊)' },
+                { id: 'jk', label: '女装大佬 (强制粉色外观)' },
+                { id: 'bigButt', label: '骨盆肥大 (受击范围翻倍)' },
+                { id: 'peeTrail', label: '尿失禁 (边走边漏黄水)' }
+            ],
+            exclusives: {
+                'Stealth': { id: 'schrodinger', label: '【专属】薛定谔的隐身 (不动才能隐，1秒渐变)', weight: 50 },
+                'Teleport': { id: 'prostatitis', label: '【专属】前列腺炎 (每瞬移3次漏黄水痛苦停顿)', weight: 20 },
+                'WeaponGen': { id: 'weaponPoop', label: '【专属】武器拉屎 (武器从屁股射出且扣30血)', weight: 50 },
+                'Invincible': { id: 'brainDegradeEx', label: '【专属】极致降智 (WASD完全错乱)', weight: 70 },
+                'TimeStop': { id: 'timeBacklash', label: '【专属】时空同调 (时停时自己也不能动)', weight: 70 }
+            },
+            colors: ['#3498db', '#e67e22', '#2ecc71', '#9b59b6', '#f1c40f', '#1abc9c', '#e74c3c', '#34495e', '#7f8c8d', '#d35400'],
+
+            selectPower: function(power) {
+                player.superPower = power;
+                if (power === 'WeaponGen') {
+                    player.weaponType = Math.random() > 0.5 ? 'Hammer' : 'Spear';
+                }
+                
+                document.getElementById('start-modal').style.display = 'none';
+                document.getElementById('wheel-modal').style.display = 'block';
+                document.getElementById('wheel-container').style.display = 'block';
+
+                let exc = this.exclusives[power];
+                this.wheelSlices = [{ ...exc, isExclusive: true }];
+                
+                let pool = [...this.commonPool].sort(() => Math.random() - 0.5).slice(0, 9);
+                let commonWeight = (100 - exc.weight) / 9;
+                
+                pool.forEach(p => { this.wheelSlices.push({ ...p, weight: commonWeight, isExclusive: false }); });
+                this.drawWheel(0);
+            },
+
+            drawWheel: function(rotationAngle) {
+                const wCanvas = document.getElementById('wheelCanvas');
+                const wCtx = wCanvas.getContext('2d');
+                const cx = 180, cy = 180, r = 170;
+                wCtx.clearRect(0, 0, 360, 360);
+
+                let startAngle = rotationAngle;
+                for (let i = 0; i < this.wheelSlices.length; i++) {
+                    let slice = this.wheelSlices[i];
+                    let sliceAngle = (slice.weight / 100) * Math.PI * 2;
+                    
+                    wCtx.beginPath(); wCtx.moveTo(cx, cy);
+                    wCtx.arc(cx, cy, r, startAngle, startAngle + sliceAngle);
+                    wCtx.closePath();
+                    
+                    wCtx.fillStyle = slice.isExclusive ? '#e74c3c' : this.colors[i];
+                    wCtx.fill(); wCtx.lineWidth = 2; wCtx.strokeStyle = '#fff'; wCtx.stroke();
+
+                    wCtx.save();
+                    wCtx.translate(cx, cy);
+                    wCtx.rotate(startAngle + sliceAngle / 2);
+                    wCtx.textAlign = "right"; wCtx.fillStyle = "#fff"; wCtx.font = "bold 12px sans-serif";
+                    let shortLabel = slice.label.substring(0, slice.isExclusive ? 8 : 4) + '..';
+                    wCtx.fillText(shortLabel, r - 10, 4);
+                    wCtx.restore();
+
+                    startAngle += sliceAngle;
+                }
+            },
+
+            spinWheel: function() {
+                if (this.isSpinning) return;
+                this.isSpinning = true;
+                document.getElementById('spin-btn').style.display = 'none';
+                
+                let targetRotation = Math.PI * 2 * (5 + Math.random() * 5);
+                let startTime = Date.now();
+                let duration = 4000;
+
+                const animate = () => {
+                    let t = (Date.now() - startTime) / duration;
+                    if (t >= 1) {
+                        t = 1;
+                        this.resolveSpin(this.currentRotation);
+                        return;
+                    }
+                    let easeT = 1 - Math.pow(1 - t, 4);
+                    this.currentRotation = targetRotation * easeT;
+                    this.drawWheel(this.currentRotation);
+                    requestAnimationFrame(animate);
+                };
+                animate();
+            },
+
+            resolveSpin: function(finalRot) {
+                let normalizedRot = finalRot % (Math.PI * 2);
+                let pointerAngle = (Math.PI * 2 - normalizedRot - Math.PI/2) % (Math.PI * 2);
+                if (pointerAngle < 0) pointerAngle += Math.PI * 2;
+
+                let cumulative = 0;
+                for (let slice of this.wheelSlices) {
+                    let angle = (slice.weight / 100) * Math.PI * 2;
+                    if (pointerAngle >= cumulative && pointerAngle <= cumulative + angle) {
+                        this.chosenDebuff = slice;
+                        break;
+                    }
+                    cumulative += angle;
+                }
+
+                player.debuffID = this.chosenDebuff.id;
+                document.getElementById('result-title').innerText = `🎉 恭喜获得: ${this.chosenDebuff.label}`;
+                document.getElementById('result-box').style.display = 'block';
+            },
+
+            enterHell: function() {
+                document.getElementById('wheel-modal').style.display = 'none';
+                document.getElementById('health-bar-container').style.display = 'block';
+                
+                if (player.debuffID === 'myopia') canvas.classList.add('myopia-filter');
+                if (player.debuffID === 'bigButt') player.hitboxRadius = player.radius * 2;
+                if (player.debuffID === 'jk') player.color = '#ff9ff3'; 
+                
+                if (player.debuffID === 'micDaddy') DebuffManager.initRealMic();
+
+                // 初始化傻子键位 - 错排随机算法(Derangement)，保证无任何一键和原位重合
+                if (player.debuffID === 'brainDegrade' || player.debuffID === 'brainDegradeEx') {
+                    const originalKeys = ['KeyW', 'KeyS', 'KeyA', 'KeyD'];
+                    let shuffled;
+                    let isValid = false;
+                    while (!isValid) {
+                        shuffled = [...originalKeys].sort(() => Math.random() - 0.5);
+                        isValid = true;
+                        // 检测错排：若有任何按键没有变化，则重排
+                        for (let i = 0; i < 4; i++) {
+                            if (shuffled[i] === originalKeys[i]) {
+                                isValid = false;
+                                break;
+                            }
+                        }
+                    }
+                    player.crazyKeys = { up: shuffled[0], down: shuffled[1], left: shuffled[2], right: shuffled[3] };
+                }
+
+                GameState.isStarted = true;
+            }
+        };
+
+        // ==========================================
+        // 实际游戏逻辑系统
+        // ==========================================
+        const DebuffManager = {
+            peeTrail: [], poops: [], clothesLeft: [],
+            micAnalyser: null, micDataArray: null, lastMicTime: 0, micWarning: false, mathAnswer: 0,
+
+            initRealMic: function() {
+                navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    const analyser = audioCtx.createAnalyser();
+                    const source = audioCtx.createMediaStreamSource(stream);
+                    source.connect(analyser);
+                    analyser.fftSize = 256;
+                    this.micAnalyser = analyser;
+                    this.micDataArray = new Uint8Array(analyser.frequencyBinCount);
+                    this.lastMicTime = Date.now();
+                }).catch(e => {
+                    console.log("Mic denied. Math hell fallback.");
+                    this.micWarning = true;
+                });
+            },
+
+            updateMicStatus: function() {
+                if (this.micAnalyser && !this.micWarning) {
+                    this.micAnalyser.getByteFrequencyData(this.micDataArray);
+                    let sum = 0; for(let i=0; i<this.micDataArray.length; i++) sum += this.micDataArray[i];
+                    let avg = sum / this.micDataArray.length;
+                    
+                    if (avg > 40) { 
+                        this.lastMicTime = Date.now();
+                    } else if (Date.now() - this.lastMicTime > 5000) {
+                        this.micWarning = true;
+                        this.triggerMathHell();
+                    }
+                }
+            },
+
+            triggerMathHell: function() {
+                if (GameState.gameOver || !GameState.isStarted) return;
+                const a = Math.floor(Math.random()*50+10), b = Math.floor(Math.random()*50+10);
+                this.mathAnswer = a + b;
+                document.getElementById('math-question').innerText = `${a} + ${b} = ?`;
+                document.getElementById('math-form').style.display = 'block';
+                document.getElementById('math-answer').value = '';
+                document.getElementById('math-answer').focus();
+            },
+            checkMath: function() {
+                if (parseInt(document.getElementById('math-answer').value) === this.mathAnswer) {
+                    document.getElementById('math-form').style.display = 'none';
+                    this.micWarning = false; this.lastMicTime = Date.now();
+                    showFloatingText("真乖！", canvas.width/2, 100, '#2ecc71');
+                } else {
+                    document.getElementById('math-answer').value = ''; document.getElementById('math-answer').focus();
+                }
+            },
+
+            updatePeeTrail: function(x, y, isMoving) {
+                if (isMoving && Math.random() > 0.5) {
+                    this.peeTrail.push({x: x + (Math.random()-0.5)*15, y: y + (Math.random()-0.5)*15});
+                    if (this.peeTrail.length > 200) this.peeTrail.shift();
+                }
+            },
+
+            drawDecorations: function(ctx, camX, camY) {
+                ctx.fillStyle = '#6e4b26';
+                this.poops.forEach(p => { ctx.fillRect(p.x - camX - 10, p.y - camY - 10, 20, 20); });
+                
+                this.clothesLeft.forEach(c => {
+                    ctx.fillStyle = c.color; ctx.globalAlpha = 0.5;
+                    ctx.beginPath(); ctx.arc(c.x - camX, c.y - camY, 20, 0, Math.PI*2); ctx.fill();
+                    ctx.globalAlpha = 1;
+                    ctx.fillStyle = '#fff'; ctx.font = '10px sans-serif'; ctx.fillText("衣服", c.x - camX - 10, c.y - camY);
+                });
+
+                if (this.peeTrail.length < 3) return;
+                ctx.strokeStyle = 'rgba(241, 196, 15, 0.6)'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+                ctx.beginPath(); ctx.moveTo(this.peeTrail[0].x - camX, this.peeTrail[0].y - camY);
+                for (let i = 1; i < this.peeTrail.length - 1; i++) {
+                    const xc = (this.peeTrail[i].x + this.peeTrail[i + 1].x) / 2, yc = (this.peeTrail[i].y + this.peeTrail[i + 1].y) / 2;
+                    ctx.quadraticCurveTo(this.peeTrail[i].x - camX, this.peeTrail[i].y - camY, xc - camX, yc - camY);
+                }
+                ctx.stroke();
+            }
+        };
+
+        // ==========================================
+        // 玩家与实体
+        // ==========================================
+        class Player {
+            constructor() {
+                this.radius = 20; this.hitboxRadius = 20; this.speed = 6; this.color = '#3498db';
+                this.hp = 100; this.maxHp = 100; this.invulnerableTime = 0; this.facingAngle = 0;
+                this.superPower = ''; this.weaponType = ''; this.debuffID = ''; 
+                this.crazyKeys = { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' };
+                
+                // 技能与攻击控制
+                this.skillCooldown = 0; this.attackCooldown = 0;
+                this.attackState = { active: false, timer: 0 };
+                this.lastAttackConfig = null;
+                this.teleportCount = 0;
+                this.stealthAlpha = 1; this.stealthTimer = 0;
+                this.activeStealth = 0;
+
+                // 排泄状态
+                this.poopTimer = 300; this.isPooping = false; this.poopDuration = 0;
+                this.timeBacklashTimer = 0;
+            }
+
+            takeDamage(amount) {
+                if (this.superPower === 'Invincible') return; // 无敌绝对防御
+                if (this.invulnerableTime > 0) return;
+                this.hp = Math.max(0, this.hp - amount);
+                this.invulnerableTime = 30;
+                document.getElementById('health-bar').style.width = `${(this.hp/this.maxHp)*100}%`;
+                showFloatingText("-"+amount, this.x - Camera.x, this.y - Camera.y - 30, '#e74c3c');
+                if (this.hp <= 0) GameState.gameOver = true;
+            }
+
+            update() {
+                if (this.invulnerableTime > 0) this.invulnerableTime--;
+                if (this.skillCooldown > 0) this.skillCooldown--;
+                if (this.attackCooldown > 0) this.attackCooldown--;
+                if (this.timeBacklashTimer > 0) this.timeBacklashTimer--;
+                if (this.activeStealth > 0) this.activeStealth--;
+
+                if (this.debuffID === 'micDaddy') DebuffManager.updateMicStatus();
+
+                if (this.debuffID === 'poop' && !this.isPooping) {
+                    this.poopTimer--;
+                    if (this.poopTimer <= 0) {
+                        this.isPooping = true; this.poopDuration = 120;
+                        DebuffManager.poops.push({x: this.x, y: this.y});
+                        showFloatingText("拉了拉了...", this.x - Camera.x, this.y - Camera.y - 40, '#8e44ad');
+                    }
+                }
+                if (this.isPooping) {
+                    this.poopDuration--;
+                    if (this.poopDuration <= 0) { this.isPooping = false; this.poopTimer = 300; }
+                }
+
+                let dx = 0, dy = 0;
+                const canMove = !this.isPooping && this.timeBacklashTimer <= 0 && !DebuffManager.micWarning;
+                
+                if (canMove) {
+                    let up = Input.keys[this.crazyKeys.up], down = Input.keys[this.crazyKeys.down];
+                    let left = Input.keys[this.crazyKeys.left], right = Input.keys[this.crazyKeys.right];
+                    
+                    if (up) dy -= 1; if (down) dy += 1; if (left) dx -= 1; if (right) dx += 1;
+                    if (dx !== 0 && dy !== 0) { const len = Math.sqrt(dx*dx + dy*dy); dx /= len; dy /= len; }
+                }
+
+                this.x += dx * this.speed; this.y += dy * this.speed;
+                this.x = Math.max(this.radius, Math.min(GameState.worldWidth - this.radius, this.x));
+                this.y = Math.max(this.radius, Math.min(GameState.worldHeight - this.radius, this.y));
+
+                if (this.debuffID === 'peeTrail' && !this.isPooping) DebuffManager.updatePeeTrail(this.x, this.y, dx !== 0 || dy !== 0);
+
+                const mouseWorld = Input.getMouseWorldPos();
+                this.facingAngle = Math.atan2(mouseWorld.y - this.y, mouseWorld.x - this.x);
+
+                if (canMove) {
+                    // 1. Stealth
+                    if (this.superPower === 'Stealth') {
+                        if (this.debuffID === 'schrodinger') {
+                            if (dx === 0 && dy === 0) {
+                                this.stealthTimer = Math.min(60, this.stealthTimer + 1);
+                            } else {
+                                this.stealthTimer = 0;
+                            }
+                            this.stealthAlpha = 1 - (this.stealthTimer / 60);
+                        } else {
+                            if (Input.isRightClicking && this.skillCooldown <= 0) {
+                                this.skillCooldown = 900; 
+                                this.activeStealth = 300; 
+                                this.stealthAlpha = 0;
+                                if (this.debuffID === 'leaveClothes') DebuffManager.clothesLeft.push({x: this.x, y: this.y, color: this.color});
+                                showFloatingText("进入潜行", this.x - Camera.x, this.y - Camera.y, '#fff');
+                            }
+                            if (this.activeStealth <= 0) this.stealthAlpha = 1;
+                        }
+                    }
+
+                    // 2. Teleport
+                    if (this.superPower === 'Teleport' && Input.isRightClicking && this.skillCooldown <= 0) {
+                        this.skillCooldown = 60;
+                        if (this.debuffID === 'leaveClothes') DebuffManager.clothesLeft.push({x: this.x, y: this.y, color: this.color});
+                        this.x += Math.cos(this.facingAngle) * 400; this.y += Math.sin(this.facingAngle) * 400;
+                        
+                        if (this.debuffID === 'prostatitis') {
+                            this.teleportCount++;
+                            if (this.teleportCount % 3 === 0) {
+                                this.isPooping = true; this.poopDuration = 180;
+                                DebuffManager.poops.push({x: this.x, y: this.y});
+                                showFloatingText("前列腺痛！漏了...", this.x - Camera.x, this.y - Camera.y, '#f1c40f');
+                            }
+                        }
+                    }
+                    
+                    // 3. 基础攻击与技能武器 (包括默认小刀、喷火、喵喵锤、长矛)
+                    if (Input.isAttacking) {
+                        if (this.superPower === 'Flamethrower') {
+                            // 喷火是持续性攻击
+                            let fireAngle = this.facingAngle;
+                            if (this.debuffID === 'prostatitis') fireAngle += Math.PI; 
+                            for(let i=0; i<3; i++) this.particles.push(new Particle(this.x, this.y, fireAngle+(Math.random()-0.5)*0.5, Math.random()*5+5, '#e67e22', 30));
+                            enemies.forEach(e => {
+                                const dist = Math.hypot(e.x - this.x, e.y - this.y);
+                                if (dist < 150) {
+                                    let ad = Math.abs(Math.atan2(e.y - this.y, e.x - this.x) - fireAngle);
+                                    if (ad > Math.PI) ad = 2 * Math.PI - ad;
+                                    if (ad < 0.4) e.takeDamage(1);
+                                }
+                            });
+                        } else if (this.attackCooldown <= 0) {
+                            // 默认小刀或 WeaponGen 挥砍
+                            this.attackCooldown = 30; // 0.5s CD
+                            this.attackState = { active: true, timer: 10 };
+                            
+                            let atkAngle = this.facingAngle;
+                            let range = 60, arc = Math.PI/2, dmg = 5; // 默认小刀属性
+                            let isDefault = true;
+                            
+                            if (this.superPower === 'WeaponGen') {
+                                isDefault = false;
+                                if (this.debuffID === 'weaponPoop') {
+                                    atkAngle += Math.PI; // 专属拉屎：从屁股出
+                                    this.takeDamage(30);
+                                    showFloatingText("后庭撕裂 -30", this.x - Camera.x, this.y - Camera.y, '#e74c3c');
+                                }
+                                range = this.weaponType === 'Hammer' ? 100 : 240;
+                                arc = this.weaponType === 'Hammer' ? Math.PI : Math.PI/4;
+                                dmg = this.weaponType === 'Hammer' ? 15 : 7;
+                            }
+
+                            this.lastAttackConfig = { angle: atkAngle, range: range, arc: arc, isDefault: isDefault };
+
+                            enemies.forEach(e => {
+                                const dist = Math.hypot(e.x - this.x, e.y - this.y);
+                                if (dist < range + e.radius) {
+                                    let ad = Math.abs(Math.atan2(e.y - this.y, e.x - this.x) - atkAngle);
+                                    if (ad > Math.PI) ad = 2 * Math.PI - ad;
+                                    if (ad < arc/2) e.takeDamage(dmg);
+                                }
+                            });
+                        }
+                    }
+                    if (this.attackState.timer > 0) this.attackState.timer--; else this.attackState.active = false;
+
+                    // 4. TimeStop (时停)
+                    if (Input.keys['Space'] && this.skillCooldown <= 0 && this.superPower === 'TimeStop') {
+                        this.skillCooldown = 300; GameState.globalTimeStop = 180; 
+                        if (this.debuffID === 'timeBacklash') {
+                            this.timeBacklashTimer = 180;
+                            showFloatingText("同调反噬！我都动不了！", this.x - Camera.x, this.y - Camera.y, '#e74c3c');
+                        } else {
+                            showFloatingText("砸瓦鲁多！", this.x - Camera.x, this.y - Camera.y, '#f1c40f');
+                        }
+                    }
+                }
+
+                if (GameState.level < 3) {
+                    if (Math.hypot(this.x - GameState.holeConfig.x, this.y - GameState.holeConfig.y) < GameState.holeConfig.radius) {
+                        GameState.initLevel(GameState.level + 1);
+                    }
+                }
+            }
+
+            draw(ctx, camX, camY) {
+                const drawX = this.x - camX, drawY = this.y - camY;
+
+                // 攻击特效渲染（小刀/长矛/锤子）
+                if (this.attackState.active && this.lastAttackConfig) {
+                    if (this.lastAttackConfig.isDefault) {
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.8)'; // 小刀白色短挥砍
+                    } else {
+                        ctx.fillStyle = this.weaponType === 'Hammer' ? 'rgba(149, 165, 166, 0.8)' : 'rgba(236, 240, 241, 0.8)';
+                    }
+                    ctx.beginPath(); ctx.moveTo(drawX, drawY);
+                    ctx.arc(drawX, drawY, this.lastAttackConfig.range, 
+                            this.lastAttackConfig.angle - this.lastAttackConfig.arc/2, 
+                            this.lastAttackConfig.angle + this.lastAttackConfig.arc/2);
+                    ctx.lineTo(drawX, drawY); ctx.fill();
+                }
+
+                if (this.invulnerableTime > 0 && Math.floor(Date.now() / 100) % 2 === 0 && this.superPower !== 'Invincible') return;
+
+                ctx.globalAlpha = this.stealthAlpha;
+
+                if (this.debuffID === 'bigButt') { ctx.fillStyle = 'rgba(231, 76, 60, 0.3)'; ctx.beginPath(); ctx.arc(drawX, drawY, this.hitboxRadius, 0, Math.PI*2); ctx.fill(); }
+
+                ctx.fillStyle = this.color;
+                ctx.beginPath(); ctx.arc(drawX, drawY, this.radius, 0, Math.PI*2); ctx.fill();
+
+                if (this.debuffID === 'naked') {
+                    ctx.fillStyle = '#f1c27d'; ctx.fillRect(drawX-12, drawY-12, 24, 24);
+                    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(drawX-10, drawY-10, 10, 10); ctx.fillRect(drawX, drawY, 10, 10);
+                } else if (this.debuffID === 'noPants') {
+                    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(drawX-10, drawY, 20, 15);
+                }
+                
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        class Particle {
+            constructor(x, y, angle, speed, color, life) {
+                this.x = x; this.y = y; this.vx = Math.cos(angle)*speed; this.vy = Math.sin(angle)*speed;
+                this.color = color; this.life = life; this.maxLife = life; this.radius = Math.random()*8+4;
+            }
+            update() { if(GameState.globalTimeStop > 0) return; this.x += this.vx; this.y += this.vy; this.life--; this.radius *= 0.95; }
+            draw(ctx, camX, camY) { ctx.fillStyle = this.color; ctx.globalAlpha = this.life/this.maxLife; ctx.beginPath(); ctx.arc(this.x - camX, this.y - camY, this.radius, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1; }
+        }
+
+        class Enemy {
+            constructor(x, y) { this.x = x; this.y = y; this.radius = 15; this.speed = GameState.level===1?3:4; this.hp = GameState.level===1?5:10; this.atk = GameState.level===1?5:10; this.color = GameState.level===1?'#e67e22':'#c0392b'; }
+            takeDamage(amount) { this.hp -= amount; }
+            update() {
+                if (GameState.globalTimeStop > 0) return; 
+                if (player.stealthAlpha < 0.1) {
+                    this.x += (Math.random() - 0.5) * 2; this.y += (Math.random() - 0.5) * 2;
+                    return;
+                }
+                const dist = Math.hypot(player.x - this.x, player.y - this.y);
+                if (dist > 0) { this.x += ((player.x - this.x)/dist)*this.speed; this.y += ((player.y - this.y)/dist)*this.speed; }
+                if (dist < (this.radius + player.hitboxRadius)) player.takeDamage(this.atk);
+            }
+            draw(ctx, camX, camY) { ctx.fillStyle = this.color; ctx.beginPath(); ctx.arc(this.x - camX, this.y - camY, this.radius, 0, Math.PI*2); ctx.fill(); }
+        }
+
+        class Boss extends Enemy {
+            constructor(x, y) { super(x, y); this.radius = 40; this.hp = 200; this.maxHp = 200; this.atk = 5; this.speed = 2; this.phase = 1; this.color = '#8e44ad'; }
+            update() {
+                if (GameState.globalTimeStop > 0) return;
+                if (this.hp <= 100 && this.phase === 1) { this.phase = 2; this.atk = 10; this.speed = 4.5; this.color = '#c0392b'; this.radius = 35; }
+                super.update();
+            }
+            draw(ctx, camX, camY) {
+                super.draw(ctx, camX, camY);
+                const drawX = this.x - camX, drawY = this.y - camY - 60;
+                ctx.fillStyle = '#000'; ctx.fillRect(drawX - 40, drawY, 80, 8);
+                ctx.fillStyle = '#e74c3c'; ctx.fillRect(drawX - 40, drawY, 80 * (this.hp / this.maxHp), 8);
+            }
+        }
+
+        // ==========================================
+        // 主循环启动
+        // ==========================================
+        const player = new Player();
+        const enemies = [];
+        GameState.initLevel(1);
+
+        function spawnManager() {
+            if (GameState.level === 3 || enemies.length >= GameState.maxEnemies || GameState.currentSpawns >= GameState.levelMaxSpawns) return;
+            
+            // 显著提升生成速度，进度靠后时概率甚至超过单帧100%
+            const baseChance = 0.08;
+            const progress = Math.max(0, player.x / GameState.worldWidth);
+            const spawnChance = baseChance + Math.pow(progress, 2) * 0.6; // 随进度极速飙升
+
+            // 一帧内可能生成多只怪物
+            let spawnCount = Math.random() < spawnChance ? 1 : 0;
+            if (spawnChance > 0.4 && Math.random() < spawnChance - 0.4) spawnCount++; 
+
+            for(let i = 0; i < spawnCount; i++) {
+                if (enemies.length >= GameState.maxEnemies || GameState.currentSpawns >= GameState.levelMaxSpawns) break;
+                const sx = player.x + 400 + Math.random()*800, sy = player.y + (Math.random()*800-400);
+                if (sx < GameState.worldWidth && sy > 0 && sy < GameState.worldHeight) { 
+                    enemies.push(new Enemy(sx, sy)); 
+                    GameState.currentSpawns++; 
+                }
+            }
+        }
+
+        function drawEnvironment() {
+            const gridSize = 100; ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
+            for (let x = Math.floor(Camera.x/gridSize)*gridSize; x < Camera.x+Camera.width; x += gridSize) { ctx.beginPath(); ctx.moveTo(x-Camera.x, 0); ctx.lineTo(x-Camera.x, Camera.height); ctx.stroke(); }
+            for (let y = Math.floor(Camera.y/gridSize)*gridSize; y < Camera.y+Camera.height; y += gridSize) { ctx.beginPath(); ctx.moveTo(0, y-Camera.y); ctx.lineTo(Camera.width, y-Camera.y); ctx.stroke(); }
+            ctx.strokeStyle = '#f39c12'; ctx.lineWidth = 10; ctx.strokeRect(-Camera.x, -Camera.y, GameState.worldWidth, GameState.worldHeight);
+
+            if (GameState.level < 3) {
+                const hx = GameState.holeConfig.x - Camera.x, hy = GameState.holeConfig.y - Camera.y;
+                const grad = ctx.createRadialGradient(hx, hy, 0, hx, hy, GameState.holeConfig.radius);
+                grad.addColorStop(0, '#000'); grad.addColorStop(0.8, '#333'); grad.addColorStop(1, '#f1c40f');
+                ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(hx, hy, GameState.holeConfig.radius, 0, Math.PI*2); ctx.fill();
+            }
+
+            if (GameState.globalTimeStop > 0) { ctx.fillStyle = 'rgba(0, 0, 255, 0.1)'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+        }
+
+        function loop() {
+            if (!GameState.isStarted) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height); Camera.update(player.x, player.y); drawEnvironment(); player.draw(ctx, Camera.x, Camera.y);
+                requestAnimationFrame(loop); return;
+            }
+            if (GameState.gameOver) {
+                ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = '#e74c3c'; ctx.font = '50px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('YOU DIED', canvas.width/2, canvas.height/2);
+                return;
+            }
+
+            if (GameState.globalTimeStop > 0) GameState.globalTimeStop--;
+
+            player.update(); spawnManager();
+            for (let i = enemies.length - 1; i >= 0; i--) { 
+                if (player.particles) player.particles.forEach(p => p.update()); // 防止未初始化
+                enemies[i].update(); 
+                if (enemies[i].hp <= 0) enemies.splice(i, 1); 
+            }
+            Camera.update(player.x, player.y);
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawEnvironment(); DebuffManager.drawDecorations(ctx, Camera.x, Camera.y);
+            enemies.sort((a,b)=>a.y-b.y).forEach(e => e.draw(ctx, Camera.x, Camera.y));
+            player.draw(ctx, Camera.x, Camera.y);
+
+            document.getElementById('debugText').innerHTML = `
+                [Status] Lvl: ${GameState.level} | Spawns: ${GameState.currentSpawns}/${GameState.levelMaxSpawns}<br>
+                [Streamer] Power: <span style="color:#f1c40f">${player.superPower}</span> ${player.weaponType ? `(${player.weaponType})` : ''}<br>
+                [Debuff ID]: <span style="color:#e74c3c">${player.debuffID}</span><br>
+                Mic Warning: ${DebuffManager.micWarning ? 'YES (Speed=0)' : 'OK'}
+            `;
+            requestAnimationFrame(loop);
+        }
+
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
